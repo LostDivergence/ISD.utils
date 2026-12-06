@@ -1,0 +1,17 @@
+{
+  "name": "isd-utils",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Utility Discord bot for the ISD community",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "deploy-commands": "node src/deploy-commands.js"
+  },
+  "engines": { "node": ">=20.0.0" },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "discord.js": "^14.25.1",
+    "dotenv": "^17.2.3"
+  }
+}
