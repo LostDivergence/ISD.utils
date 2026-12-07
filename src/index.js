@@ -50,7 +50,7 @@ client.on(Events.MessageReactionRemove, async (reaction, user) => {
   if (user.bot) return;
   try {
     if (reaction.partial) reaction = await reaction.fetch();
-    if ([UPVOTE_ID, DOWNVOTE_ID].includes(reaction.emoji.id)) db.unvote(reaction.message.id, user.id);
+    if ([UPVOTE_ID, DOWNVOTE_ID].includes(reaction.emoji.id)) db.unvote(reaction.message.id, user.id, reaction.emoji.id === UPVOTE_ID ? 1 : -1);
   } catch (error) { console.error("Vote removal failed:", error); }
 });
 
@@ -60,6 +60,33 @@ client.on(Events.InteractionCreate, async interaction => {
     if (interaction.commandName === "ping") {
       await interaction.reply({ content: "Pong!", flags: MessageFlags.Ephemeral });
       return;
+    }
+    if (interaction.commandName === "infprosetup") {
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        await interaction.reply({ content: "Manage Server permission required.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+
+      const action = interaction.options.getSubcommand();
+      const role = interaction.options.getRole("role", true);
+
+      if (action === "infraction") {
+        db.setInfractionRole(interaction.guildId, role.id);
+        await interaction.reply({
+          content: `Infraction permissions assigned to ${role}.`,
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+
+      if (action === "promotion") {
+        db.setPromotionRole(interaction.guildId, role.id);
+        await interaction.reply({
+          content: `Promotion permissions assigned to ${role}.`,
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
     }
     if (interaction.commandName === "config") {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
