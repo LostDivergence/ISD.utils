@@ -5,7 +5,7 @@ A Discord utility bot for the Internal Security Department community.
 ## Current foundation
 
 - `/ping` checks bot connectivity.
-- `/config suggestions-channel` selects the channel monitored for suggestions.
+- `/config suggestions-channel` selects the channel monitored for suggestions.\n- `/infprosetup infraction role:<role>` sets the role authorized to issue infractions.\n- `/infprosetup promotion role:<role>` sets the role authorized to issue promotions.\n- Only members with Manage Server permission can change these role settings.
 - Messages posted in that channel are automatically registered as suggestions.
 - The bot reacts with the application's Upvote and Downvote emojis.
 - Votes and suggestions are stored in SQLite.
@@ -31,4 +31,4 @@ The bot needs permission to view the channel, read message history, add reaction
 
 Application emoji IDs are configured in `src/index.js`. The SQLite database is created automatically in `data/isd.sqlite`.
 
-This is the initial foundation. Deployment management, records, welcome messages, and Starboard are not implemented yet.
+The infraction and promotion authorization roles are stored per server in SQLite. The actual `/infraction` and `/promotion` record-creation commands are not implemented yet. Deployment management, general records, welcome messages, and Starboard are also not implemented yet.
