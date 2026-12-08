@@ -168,7 +168,11 @@ client.on(Events.InteractionCreate, async interaction => {
       const outcome = decision === "approve" ? "approved" : "denied";
       try {
         const user = await client.users.fetch(appeal.user_id);
-        await user.send("Your ISD appeal #" + appeal.id + " has been **" + outcome + "**.");
+        if (outcome === "approved") {
+          await user.send("Your appeal for the server has been **approved**.\nPlease join back using this link.\ndiscord.gg/u39WRUGh4z");
+        } else {
+          await user.send("Your appeal for the server has been **denied**.");
+        }
       } catch (error) {
         console.warn("Could not send appeal result DM to user " + appeal.user_id + ".");
       }
@@ -257,6 +261,10 @@ client.on(Events.InteractionCreate, async interaction => {
         new ButtonBuilder().setCustomId("appeal:deny:" + appealId).setLabel("Deny").setStyle(ButtonStyle.Danger)
       );
       await channel.send({ embeds: [embed], components: [buttons], allowedMentions: { parse: [] } });
+      await interaction.user.send({
+        embeds: [new EmbedBuilder().setImage("https://cdn.discordapp.com/attachments/1578685137510731807/1579833403186880624/ISD_welcome.png?ex=6b194603&is=6b17f483&hm=be952a9ed3217720e9a4dd3d722928cfa77d996fb8fd7afa91ec51e888283704")]
+      });
+      await interaction.user.send("Send a ban appeal to the discord server.");
       await interaction.editReply("Your appeal has been submitted. Send any additional messages or evidence to this DM while it is under review.");
       return;
     }
