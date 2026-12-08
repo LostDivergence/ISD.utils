@@ -98,7 +98,9 @@ client.on(Events.MessageReactionRemove, async (reaction, user) => {
 });
 
 function memberHasRole(interaction, roleId) {
-  return Boolean(roleId && interaction.member?.roles?.cache?.has(roleId));
+  const roles = interaction.member?.roles;
+  if (!roleId) return false;
+  return Array.isArray(roles) ? roles.includes(roleId) : Boolean(roles?.cache?.has(roleId));
 }
 
 client.on(Events.InteractionCreate, async interaction => {
@@ -115,6 +117,12 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
       const action = interaction.options.getSubcommand();
+      if (action === "top-suggestions") {
+        const enabled = interaction.options.getBoolean("enabled", true);
+        db.setTopSuggestionsEnabled(interaction.guildId, enabled);
+        await interaction.reply({ content: `Automatic top-suggestion posting ${enabled ? "enabled" : "disabled"}.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
       const channel = interaction.options.getChannel("channel", true);
       if (action === "suggestions-channel") {
         db.setSuggestionsChannel(interaction.guildId, channel.id);
@@ -122,10 +130,6 @@ client.on(Events.InteractionCreate, async interaction => {
       } else if (action === "top-suggestions-channel") {
         db.setTopSuggestionsChannel(interaction.guildId, channel.id);
         await interaction.reply({ content: `Top suggestions channel set to <#${channel.id}>.`, flags: MessageFlags.Ephemeral });
-      } else if (action === "top-suggestions") {
-        const enabled = interaction.options.getBoolean("enabled", true);
-        db.setTopSuggestionsEnabled(interaction.guildId, enabled);
-        await interaction.reply({ content: `Automatic top-suggestion posting ${enabled ? "enabled" : "disabled"}.`, flags: MessageFlags.Ephemeral });
       }
       return;
     }
