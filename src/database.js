@@ -18,7 +18,9 @@ db.exec(`
     promotion_channel_id TEXT,
     record_role_id TEXT,
     top_suggestions_channel_id TEXT,
-    top_suggestions_enabled INTEGER NOT NULL DEFAULT 0
+    top_suggestions_enabled INTEGER NOT NULL DEFAULT 0,
+    appeal_role_id TEXT,
+    appeal_category_id TEXT
   );
   CREATE TABLE IF NOT EXISTS suggestions (
     message_id TEXT PRIMARY KEY,
@@ -37,6 +39,18 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (message_id, user_id)
   );
+  CREATE TABLE IF NOT EXISTS appeals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL UNIQUE,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'approved', 'denied')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    closed_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_appeals_user_created ON appeals(user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_appeals_channel_status ON appeals(channel_id, status);
   CREATE TABLE IF NOT EXISTS records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id TEXT NOT NULL,
@@ -56,7 +70,9 @@ const migrations = {
   promotion_channel_id: "TEXT",
   record_role_id: "TEXT",
   top_suggestions_channel_id: "TEXT",
-  top_suggestions_enabled: "INTEGER NOT NULL DEFAULT 0"
+  top_suggestions_enabled: "INTEGER NOT NULL DEFAULT 0",
+  appeal_role_id: "TEXT",
+  appeal_category_id: "TEXT"
 };
 const columns = new Set(db.prepare("PRAGMA table_info(guild_config)").all().map(c => c.name));
 for (const [name, type] of Object.entries(migrations)) {
@@ -74,7 +90,9 @@ const configGetters = {
   promotionChannel: "promotion_channel_id",
   recordRole: "record_role_id",
   topSuggestionsChannel: "top_suggestions_channel_id",
-  topSuggestionsEnabled: "top_suggestions_enabled"
+  topSuggestionsEnabled: "top_suggestions_enabled",
+  appealRole: "appeal_role_id",
+  appealCategory: "appeal_category_id"
 };
 const statements = {};
 for (const [key, column] of Object.entries(configGetters)) {
@@ -103,7 +121,12 @@ const q = {
     FROM records WHERE guild_id = ? AND target_user_id = ?
       AND datetime(created_at) >= datetime('now', '-14 days')
     ORDER BY datetime(created_at) DESC LIMIT 25`),
-  cleanupRecords: db.prepare("DELETE FROM records WHERE datetime(created_at) < datetime('now', '-20 days')")
+  cleanupRecords: db.prepare("DELETE FROM records WHERE datetime(created_at) < datetime('now', '-20 days')"),
+  addAppeal: db.prepare("INSERT INTO appeals (guild_id, user_id, channel_id, reason) VALUES (?, ?, ?, ?)"),
+  getLatestAppeal: db.prepare("SELECT id, created_at FROM appeals WHERE guild_id = ? AND user_id = ? ORDER BY datetime(created_at) DESC LIMIT 1"),
+  getActiveAppealByUser: db.prepare("SELECT * FROM appeals WHERE user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1"),
+  getAppealByChannel: db.prepare("SELECT * FROM appeals WHERE channel_id = ? AND status = 'open' LIMIT 1"),
+  closeAppeal: db.prepare("UPDATE appeals SET status = ?, closed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'")
 };
 
 function getConfig(key, guildId) {
@@ -130,6 +153,15 @@ module.exports = {
   getTopSuggestionsChannel: id => getConfig("topSuggestionsChannel", id),
   setTopSuggestionsChannel: (g, c) => setConfig("topSuggestionsChannel", g, c),
   getTopSuggestionsEnabled: id => getConfig("topSuggestionsEnabled", id),
+  getAppealRole: id => getConfig("appealRole", id),
+  setAppealRole: (g, r) => setConfig("appealRole", g, r),
+  getAppealCategory: id => getConfig("appealCategory", id),
+  setAppealCategory: (g, c) => setConfig("appealCategory", g, c),
+  addAppeal: (g, u, c, reason) => Number(q.addAppeal.run(g, u, c, reason).lastInsertRowid),
+  getLatestAppeal: (g, u) => q.getLatestAppeal.get(g, u) ?? null,
+  getActiveAppealByUser: u => q.getActiveAppealByUser.get(u) ?? null,
+  getAppealByChannel: c => q.getAppealByChannel.get(c) ?? null,
+  closeAppeal: (id, status) => q.closeAppeal.run(status, id),
   setTopSuggestionsEnabled: (g, enabled) => setConfig("topSuggestionsEnabled", g, enabled ? 1 : 0),
   saveSuggestion: m => q.insertSuggestion.run(m.id, m.guildId, m.channelId, m.author.id, m.content),
   updateSuggestion: (id, content) => q.updateSuggestion.run(content, id),
