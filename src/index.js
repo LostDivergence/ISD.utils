@@ -1,7 +1,7 @@
 require("dotenv").config();
 const {
   Client, Events, GatewayIntentBits, Partials, EmbedBuilder, MessageFlags,
-  PermissionFlagsBits
+  PermissionFlagsBits, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require("discord.js");
 const db = require("./database");
 
@@ -60,7 +60,51 @@ async function handleSuggestionThreshold(messageId) {
 }
 
 client.on(Events.MessageCreate, async message => {
-  if (!message.guild || message.author.bot || message.webhookId) return;
+  if (message.author.bot) return;
+
+  // Applicant messages sent to the bot DM are forwarded to their open appeal channel.
+  if (!message.guild) {
+    const appeal = db.getActiveAppealByUser(message.author.id);
+    if (!appeal) return;
+    try {
+      const guild = await client.guilds.fetch(appeal.guild_id);
+      const channel = await guild.channels.fetch(appeal.channel_id);
+      if (!channel?.isTextBased()) return;
+      const attachmentLinks = [...message.attachments.values()].map(a => a.url);
+      const body = [message.content, ...attachmentLinks].filter(Boolean).join("\n");
+      if (body) {
+        await channel.send({
+          embeds: [new EmbedBuilder().setAuthor({ name: "Appeal applicant message" })
+            .setDescription(body.slice(0, 4000)).setTimestamp()],
+          allowedMentions: { parse: [] }
+        });
+      }
+    } catch (error) { console.error("Appeal DM forwarding failed:", error); }
+    return;
+  }
+
+  if (message.webhookId) return;
+
+  // Only configured moderators can reply in an appeal channel; their replies go to the applicant's DM.
+  const activeAppeal = db.getAppealByChannel(message.channelId);
+  if (activeAppeal) {
+    const modRoleId = db.getAppealRole(activeAppeal.guild_id);
+    if (!modRoleId || !message.member?.roles?.cache?.has(modRoleId)) return;
+    const attachmentLinks = [...message.attachments.values()].map(a => a.url);
+    const body = [message.content, ...attachmentLinks].filter(Boolean).join("\n");
+    if (!body) return;
+    try {
+      const user = await client.users.fetch(activeAppeal.user_id);
+      await user.send({
+        embeds: [new EmbedBuilder().setAuthor({ name: "ISD Moderator reply" })
+          .setDescription(body.slice(0, 4000)).setTimestamp()]
+      });
+    } catch (error) {
+      console.warn("Could not relay appeal reply to user " + activeAppeal.user_id + ".");
+    }
+    return;
+  }
+
   if (db.getSuggestionsChannel(message.guild.id) !== message.channelId || !message.content.trim()) return;
   try {
     db.saveSuggestion(message);
@@ -104,8 +148,119 @@ function memberHasRole(interaction, roleId) {
 }
 
 client.on(Events.InteractionCreate, async interaction => {
-  if (!interaction.isChatInputCommand()) return;
   try {
+    if (interaction.isButton() && interaction.customId.startsWith("appeal:")) {
+      const parts = interaction.customId.split(":");
+      const decision = parts[1];
+      const appealId = Number(parts[2]);
+      const appeal = db.getAppealByChannel(interaction.channelId);
+      const modRoleId = appeal ? db.getAppealRole(appeal.guild_id) : null;
+      const roles = interaction.member?.roles;
+      const isModerator = Array.isArray(roles) ? roles.includes(modRoleId) : Boolean(roles?.cache?.has(modRoleId));
+      if (!appeal || appeal.id !== appealId || !["approve", "deny"].includes(decision)) {
+        await interaction.reply({ content: "This appeal is no longer open.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      if (!modRoleId || !isModerator) {
+        await interaction.reply({ content: "You are not authorized to handle appeals.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const outcome = decision === "approve" ? "approved" : "denied";
+      try {
+        const user = await client.users.fetch(appeal.user_id);
+        await user.send("Your ISD appeal #" + appeal.id + " has been **" + outcome + "**.");
+      } catch (error) {
+        console.warn("Could not send appeal result DM to user " + appeal.user_id + ".");
+      }
+      db.closeAppeal(appeal.id, outcome);
+      await interaction.reply({ content: "Appeal #" + appeal.id + " " + outcome + ". This channel will now be deleted.", flags: MessageFlags.Ephemeral });
+      await interaction.channel.delete("Appeal #" + appeal.id + " " + outcome).catch(error => console.error("Appeal channel deletion failed:", error));
+      return;
+    }
+
+    if (!interaction.isChatInputCommand()) return;
+    if (interaction.commandName === "appealsetup") {
+      if (!interaction.inGuild() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        await interaction.reply({ content: "Run this command in the server with Manage Server permission.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const action = interaction.options.getSubcommand();
+      if (action === "role") {
+        const role = interaction.options.getRole("role", true);
+        db.setAppealRole(interaction.guildId, role.id);
+        await interaction.reply({ content: "Appeal moderator role set to " + role + ".", flags: MessageFlags.Ephemeral });
+      } else {
+        const category = interaction.options.getChannel("category", true);
+        db.setAppealCategory(interaction.guildId, category.id);
+        await interaction.reply({ content: "Appeal category set to " + category + ".", flags: MessageFlags.Ephemeral });
+      }
+      return;
+    }
+
+    if (interaction.commandName === "appeal") {
+      if (interaction.inGuild()) {
+        await interaction.reply({ content: "Please use /appeal in the ISD bot's DM.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const guildId = process.env.GUILD_ID;
+      if (!guildId) {
+        await interaction.reply({ content: "The ISD server is not configured.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const modRoleId = db.getAppealRole(guildId);
+      const categoryId = db.getAppealCategory(guildId);
+      if (!modRoleId || !categoryId) {
+        await interaction.reply({ content: "Appeal setup is incomplete. Please contact an administrator.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const previous = db.getLatestAppeal(guildId, interaction.user.id);
+      if (previous) {
+        const createdAt = new Date(previous.created_at.replace(" ", "T") + "Z").getTime();
+        const remaining = 7 * 24 * 60 * 60 * 1000 - (Date.now() - createdAt);
+        if (remaining > 0) {
+          const days = Math.ceil(remaining / (24 * 60 * 60 * 1000));
+          await interaction.reply({ content: "You can submit another appeal in approximately " + days + " day(s).", flags: MessageFlags.Ephemeral });
+          return;
+        }
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const guild = await client.guilds.fetch(guildId);
+      const category = await guild.channels.fetch(categoryId);
+      if (!category || category.type !== ChannelType.GuildCategory) {
+        await interaction.editReply("The configured appeal category is unavailable.");
+        return;
+      }
+      const reason = interaction.options.getString("reason", true);
+      const safeName = interaction.user.username.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").slice(0, 18) || "user";
+      const channel = await guild.channels.create({
+        name: "appeal-" + safeName,
+        type: ChannelType.GuildText,
+        parent: category.id,
+        topic: "Private appeal for user " + interaction.user.id,
+        permissionOverwrites: [
+          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+          { id: modRoleId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] },
+          { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels] }
+        ]
+      });
+      const appealId = db.addAppeal(guildId, interaction.user.id, channel.id, reason);
+      const embed = new EmbedBuilder()
+        .setTitle("New Appeal #" + appealId)
+        .addFields(
+          { name: "Applicant", value: "<@" + interaction.user.id + "> (" + interaction.user.id + ")" },
+          { name: "Reason", value: reason }
+        )
+        .setTimestamp()
+        .setColor(0xD97706);
+      const buttons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("appeal:approve:" + appealId).setLabel("Approve").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId("appeal:deny:" + appealId).setLabel("Deny").setStyle(ButtonStyle.Danger)
+      );
+      await channel.send({ embeds: [embed], components: [buttons], allowedMentions: { parse: [] } });
+      await interaction.editReply("Your appeal has been submitted. Send any additional messages or evidence to this DM while it is under review.");
+      return;
+    }
+
     if (interaction.commandName === "ping") {
       await interaction.reply({ content: "Pong!", flags: MessageFlags.Ephemeral });
       return;
