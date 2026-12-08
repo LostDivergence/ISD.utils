@@ -13,7 +13,12 @@ db.exec(`
     guild_id TEXT PRIMARY KEY,
     suggestions_channel_id TEXT,
     infraction_role_id TEXT,
-    promotion_role_id TEXT
+    promotion_role_id TEXT,
+    infraction_channel_id TEXT,
+    promotion_channel_id TEXT,
+    record_role_id TEXT,
+    top_suggestions_channel_id TEXT,
+    top_suggestions_enabled INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS suggestions (
     message_id TEXT PRIMARY KEY,
@@ -21,7 +26,9 @@ db.exec(`
     channel_id TEXT NOT NULL,
     author_id TEXT NOT NULL,
     content TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    promoted_at TEXT,
+    promoted_message_id TEXT
   );
   CREATE TABLE IF NOT EXISTS suggestion_votes (
     message_id TEXT NOT NULL REFERENCES suggestions(message_id) ON DELETE CASCADE,
@@ -30,53 +37,109 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (message_id, user_id)
   );
+  CREATE TABLE IF NOT EXISTS records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    target_user_id TEXT NOT NULL,
+    issuer_user_id TEXT NOT NULL,
+    record_type TEXT NOT NULL CHECK (record_type IN ('infraction', 'promotion')),
+    category TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
-// Migrate databases created by earlier versions.
-const configColumns = db.prepare("PRAGMA table_info(guild_config)").all().map(column => column.name);
-if (!configColumns.includes("infraction_role_id")) {
-  db.exec("ALTER TABLE guild_config ADD COLUMN infraction_role_id TEXT");
+const migrations = {
+  infraction_role_id: "TEXT",
+  promotion_role_id: "TEXT",
+  infraction_channel_id: "TEXT",
+  promotion_channel_id: "TEXT",
+  record_role_id: "TEXT",
+  top_suggestions_channel_id: "TEXT",
+  top_suggestions_enabled: "INTEGER NOT NULL DEFAULT 0"
+};
+const columns = new Set(db.prepare("PRAGMA table_info(guild_config)").all().map(c => c.name));
+for (const [name, type] of Object.entries(migrations)) {
+  if (!columns.has(name)) db.exec(`ALTER TABLE guild_config ADD COLUMN ${name} ${type}`);
 }
-if (!configColumns.includes("promotion_role_id")) {
-  db.exec("ALTER TABLE guild_config ADD COLUMN promotion_role_id TEXT");
+const suggestionColumns = new Set(db.prepare("PRAGMA table_info(suggestions)").all().map(c => c.name));
+if (!suggestionColumns.has("promoted_at")) db.exec("ALTER TABLE suggestions ADD COLUMN promoted_at TEXT");
+if (!suggestionColumns.has("promoted_message_id")) db.exec("ALTER TABLE suggestions ADD COLUMN promoted_message_id TEXT");
+
+const configGetters = {
+  suggestionsChannel: "suggestions_channel_id",
+  infractionRole: "infraction_role_id",
+  promotionRole: "promotion_role_id",
+  infractionChannel: "infraction_channel_id",
+  promotionChannel: "promotion_channel_id",
+  recordRole: "record_role_id",
+  topSuggestionsChannel: "top_suggestions_channel_id",
+  topSuggestionsEnabled: "top_suggestions_enabled"
+};
+const statements = {};
+for (const [key, column] of Object.entries(configGetters)) {
+  statements[`get_${key}`] = db.prepare(`SELECT ${column} AS value FROM guild_config WHERE guild_id = ?`);
+  statements[`set_${key}`] = db.prepare(`INSERT INTO guild_config (guild_id, ${column}) VALUES (?, ?)
+    ON CONFLICT(guild_id) DO UPDATE SET ${column} = excluded.${column}`);
 }
 
 const q = {
-  getChannel: db.prepare("SELECT suggestions_channel_id FROM guild_config WHERE guild_id = ?"),
-  getInfractionRole: db.prepare("SELECT infraction_role_id FROM guild_config WHERE guild_id = ?"),
-  getPromotionRole: db.prepare("SELECT promotion_role_id FROM guild_config WHERE guild_id = ?"),
-  setChannel: db.prepare(`INSERT INTO guild_config (guild_id, suggestions_channel_id) VALUES (?, ?)
-    ON CONFLICT(guild_id) DO UPDATE SET suggestions_channel_id = excluded.suggestions_channel_id`),
-  setInfractionRole: db.prepare(`INSERT INTO guild_config (guild_id, infraction_role_id) VALUES (?, ?)
-    ON CONFLICT(guild_id) DO UPDATE SET infraction_role_id = excluded.infraction_role_id`),
-  setPromotionRole: db.prepare(`INSERT INTO guild_config (guild_id, promotion_role_id) VALUES (?, ?)
-    ON CONFLICT(guild_id) DO UPDATE SET promotion_role_id = excluded.promotion_role_id`),
-  insert: db.prepare(`INSERT OR IGNORE INTO suggestions
+  insertSuggestion: db.prepare(`INSERT OR IGNORE INTO suggestions
     (message_id, guild_id, channel_id, author_id, content) VALUES (?, ?, ?, ?, ?)`),
-  update: db.prepare("UPDATE suggestions SET content = ? WHERE message_id = ?"),
-  remove: db.prepare("DELETE FROM suggestions WHERE message_id = ?"),
-  vote: db.prepare(`INSERT INTO suggestion_votes (message_id, user_id, vote) VALUES (?, ?, ?)
-    ON CONFLICT(message_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = CURRENT_TIMESTAMP`),
-  unvote: db.prepare("DELETE FROM suggestion_votes WHERE message_id = ? AND user_id = ? AND vote = ?"),
-  top: db.prepare(`SELECT s.message_id, s.channel_id, s.author_id, s.content,
+  updateSuggestion: db.prepare("UPDATE suggestions SET content = ? WHERE message_id = ?"),
+  removeSuggestion: db.prepare("DELETE FROM suggestions WHERE message_id = ?"),
+  markPromoted: db.prepare("UPDATE suggestions SET promoted_at = CURRENT_TIMESTAMP, promoted_message_id = ? WHERE message_id = ? AND promoted_at IS NULL"),
+  getSuggestion: db.prepare(`SELECT s.message_id, s.guild_id, s.channel_id, s.author_id, s.content,
     COALESCE(SUM(CASE WHEN v.vote = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
     COALESCE(SUM(CASE WHEN v.vote = -1 THEN 1 ELSE 0 END), 0) AS downvotes
     FROM suggestions s LEFT JOIN suggestion_votes v ON v.message_id = s.message_id
-    WHERE s.guild_id = ? GROUP BY s.message_id
-    ORDER BY (upvotes - downvotes) DESC, upvotes DESC, s.created_at DESC LIMIT ?`)
+    WHERE s.message_id = ? GROUP BY s.message_id`),
+  vote: db.prepare(`INSERT INTO suggestion_votes (message_id, user_id, vote) VALUES (?, ?, ?)
+    ON CONFLICT(message_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = CURRENT_TIMESTAMP`),
+  unvote: db.prepare("DELETE FROM suggestion_votes WHERE message_id = ? AND user_id = ? AND vote = ?"),
+  addRecord: db.prepare(`INSERT INTO records (guild_id, target_user_id, issuer_user_id, record_type, category, reason)
+    VALUES (?, ?, ?, ?, ?, ?)`),
+  getRecords: db.prepare(`SELECT id, target_user_id, issuer_user_id, record_type, category, reason, created_at
+    FROM records WHERE guild_id = ? AND target_user_id = ?
+      AND datetime(created_at) >= datetime('now', '-14 days')
+    ORDER BY datetime(created_at) DESC LIMIT 25`),
+  cleanupRecords: db.prepare("DELETE FROM records WHERE datetime(created_at) < datetime('now', '-20 days')")
 };
 
+function getConfig(key, guildId) {
+  const value = statements[`get_${key}`].get(guildId)?.value;
+  return key === "topSuggestionsEnabled" ? Boolean(value) : value ?? null;
+}
+function setConfig(key, guildId, value) {
+  return statements[`set_${key}`].run(guildId, value);
+}
+
 module.exports = {
-  getChannel: id => q.getChannel.get(id)?.suggestions_channel_id ?? null,
-  setChannel: (guild, channel) => q.setChannel.run(guild, channel),
-  getInfractionRole: guild => q.getInfractionRole.get(guild)?.infraction_role_id ?? null,
-  getPromotionRole: guild => q.getPromotionRole.get(guild)?.promotion_role_id ?? null,
-  setInfractionRole: (guild, role) => q.setInfractionRole.run(guild, role),
-  setPromotionRole: (guild, role) => q.setPromotionRole.run(guild, role),
-  save: m => q.insert.run(m.id, m.guildId, m.channelId, m.author.id, m.content),
-  update: (id, content) => q.update.run(content, id),
-  remove: id => q.remove.run(id),
+  getSuggestionsChannel: id => getConfig("suggestionsChannel", id),
+  setSuggestionsChannel: (g, c) => setConfig("suggestionsChannel", g, c),
+  getInfractionRole: id => getConfig("infractionRole", id),
+  setInfractionRole: (g, r) => setConfig("infractionRole", g, r),
+  getPromotionRole: id => getConfig("promotionRole", id),
+  setPromotionRole: (g, r) => setConfig("promotionRole", g, r),
+  getInfractionChannel: id => getConfig("infractionChannel", id),
+  setInfractionChannel: (g, c) => setConfig("infractionChannel", g, c),
+  getPromotionChannel: id => getConfig("promotionChannel", id),
+  setPromotionChannel: (g, c) => setConfig("promotionChannel", g, c),
+  getRecordRole: id => getConfig("recordRole", id),
+  setRecordRole: (g, r) => setConfig("recordRole", g, r),
+  getTopSuggestionsChannel: id => getConfig("topSuggestionsChannel", id),
+  setTopSuggestionsChannel: (g, c) => setConfig("topSuggestionsChannel", g, c),
+  getTopSuggestionsEnabled: id => getConfig("topSuggestionsEnabled", id),
+  setTopSuggestionsEnabled: (g, enabled) => setConfig("topSuggestionsEnabled", g, enabled ? 1 : 0),
+  saveSuggestion: m => q.insertSuggestion.run(m.id, m.guildId, m.channelId, m.author.id, m.content),
+  updateSuggestion: (id, content) => q.updateSuggestion.run(content, id),
+  removeSuggestion: id => q.removeSuggestion.run(id),
+  getSuggestion: id => q.getSuggestion.get(id),
+  markPromoted: (id, postedId) => q.markPromoted.run(postedId, id),
   vote: (message, user, value) => q.vote.run(message, user, value),
   unvote: (message, user, value) => q.unvote.run(message, user, value),
-  top: (guild, limit = 10) => q.top.all(guild, limit)
+  addRecord: record => q.addRecord.run(record.guildId, record.targetId, record.issuerId,
+    record.recordType, record.category, record.reason),
+  getRecords: (guild, target) => q.getRecords.all(guild, target),
+  cleanupRecords: () => q.cleanupRecords.run()
 };
