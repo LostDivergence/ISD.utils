@@ -2,15 +2,22 @@
 
 A Discord utility bot for the Internal Security Department community.
 
-## Current foundation
+## Features
 
 - `/ping` checks bot connectivity.
-- `/config suggestions-channel` selects the channel monitored for suggestions.\n- `/infprosetup infraction role:<role>` sets the role authorized to issue infractions.\n- `/infprosetup promotion role:<role>` sets the role authorized to issue promotions.\n- Only members with Manage Server permission can change these role settings.
-- Messages posted in that channel are automatically registered as suggestions.
-- The bot reacts with the application's Upvote and Downvote emojis.
-- Votes and suggestions are stored in SQLite.
-- `/topsuggestions` displays the ten highest-scoring suggestions.
-- Suggestion edits and deletions are reflected in the database.
+- `/config suggestions-channel` selects the suggestions channel.
+- `/config top-suggestions-channel` selects the popular-suggestions destination.
+- `/config top-suggestions enabled:true|false` enables or disables automatic posting.
+- Suggestions are automatically registered and receive Upvote / Downvote reactions.
+- At 15 upvotes, a suggestion is posted once in the configured popular-suggestions channel.
+- At 10 downvotes, the original suggestion is deleted and removed from the database.
+- `/infprosetup infraction perms|channel` configures infraction permissions and destination.
+- `/infprosetup promotion perms|channel` configures promotion permissions and destination.
+- `/infprosetup record perms` configures who can look up records.
+- `/infraction` and `/promotion` create records and store both the target and issuing member.
+- `/record user:<member>` privately displays that member's recent records.
+- Records are visible in lookup for 14 days, retained in the database until day 20, then deleted.
+- SQLite data is stored in `data/isd.sqlite`.
 
 ## Requirements
 
@@ -25,10 +32,6 @@ A Discord utility bot for the Internal Security Department community.
 4. Invite the bot with `bot` and `applications.commands` scopes.
 5. Run `npm run deploy-commands`.
 6. Run `npm start`.
-7. Use `/config suggestions-channel` to select the suggestions channel.
+7. Configure channels and roles using `/config` and `/infprosetup`.
 
-The bot needs permission to view the channel, read message history, add reactions, and send messages. Keep your bot token private.
-
-Application emoji IDs are configured in `src/index.js`. The SQLite database is created automatically in `data/isd.sqlite`.
-
-The infraction and promotion authorization roles are stored per server in SQLite. The actual `/infraction` and `/promotion` record-creation commands are not implemented yet. Deployment management, general records, welcome messages, and Starboard are also not implemented yet.
+The bot needs permission to view channels, read message history, add reactions, send messages, and embed links. Keep your bot token private.
