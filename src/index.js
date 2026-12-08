@@ -16,7 +16,7 @@ if (!process.env.DISCORD_TOKEN) throw new Error("DISCORD_TOKEN is missing from .
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions],
+    GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.DirectMessages],
   partials: [Partials.Message, Partials.Channel, Partials.Reaction]
 });
 
