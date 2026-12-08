@@ -16,6 +16,11 @@ A Discord utility bot for the Internal Security Department community.
 - `/infprosetup record perms` configures who can look up records.
 - `/infraction` and `/promotion` create records and store both the target and issuing member.
 - `/record user:<member>` privately displays that member's recent records.
+- `/appeal` is available in the bot DM and opens a private moderator-only appeal channel.
+- Appeal applicants can continue the conversation through DMs; moderator replies are relayed back to the applicant.
+- Moderators can approve or deny an appeal with buttons; the appeal channel is deleted after a decision while the record remains in SQLite.
+- Users can submit one appeal every 7 days.
+- `/appealsetup role` and `/appealsetup category` configure the moderator role and appeal category.
 - Records are visible in lookup for 14 days, retained in the database until day 20, then deleted.
 - SQLite data is stored in `data/isd.sqlite`.
 
@@ -34,4 +39,4 @@ A Discord utility bot for the Internal Security Department community.
 6. Run `npm start`.
 7. Configure channels and roles using `/config` and `/infprosetup`.
 
-The bot needs permission to view channels, read message history, add reactions, send messages, and embed links. Keep your bot token private.
+The bot needs permission to view channels, read message history, add reactions, send messages, embed links, and manage channels in the appeal category. Enable the **Direct Messages** gateway intent in code (already included) and configure `/appealsetup role` and `/appealsetup category` in the server. Keep your bot token private.
