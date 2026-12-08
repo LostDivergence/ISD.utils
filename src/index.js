@@ -194,7 +194,20 @@ client.on(Events.InteractionCreate, async interaction => {
         await interaction.reply({ content: "The configured record channel is unavailable.", flags: MessageFlags.Ephemeral });
         return;
       }
-      await channel.send({ embeds: [embed] });
+      await channel.send({
+        content: `<@${target.id}>`,
+        embeds: [embed],
+        allowedMentions: { users: [target.id] }
+      });
+
+      // Send a private notification without exposing delivery status in the command response.
+      try {
+        await target.send({ embeds: [embed] });
+      } catch (dmError) {
+        // The user may have DMs disabled or may block the bot.
+        console.warn(`Could not send record DM to user ${target.id}.`);
+      }
+
       await interaction.reply({ content: `${isInfraction ? "Infraction" : "Promotion"} record created for <@${target.id}>.`, flags: MessageFlags.Ephemeral });
       return;
     }
