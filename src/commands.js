@@ -1,5 +1,6 @@
 const {
-  SlashCommandBuilder, PermissionFlagsBits, ChannelType
+  SlashCommandBuilder, PermissionFlagsBits, ChannelType,
+  InteractionContextType, ApplicationIntegrationType
 } = require("discord.js");
 
 const roleOption = (option, name, description) =>
@@ -26,6 +27,20 @@ const setupGroup = (name, description, includeChannel = true) => {
 
 module.exports = [
   new SlashCommandBuilder().setName("ping").setDescription("Check bot connectivity."),
+  new SlashCommandBuilder()
+    .setName("appeal")
+    .setDescription("Submit an appeal to the ISD.")
+    .setContexts(InteractionContextType.BotDM)
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    .addStringOption(o => o.setName("reason").setDescription("Explain why you are appealing.").setRequired(true).setMaxLength(1500)),
+  new SlashCommandBuilder()
+    .setName("appealsetup")
+    .setDescription("Configure the appeal system.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand(s => s.setName("role").setDescription("Set the Moderator role for appeals.")
+      .addRoleOption(o => roleOption(o, "role", "Role allowed to view and handle appeals.")))
+    .addSubcommand(s => s.setName("category").setDescription("Set the private category for appeal channels.")
+      .addChannelOption(o => o.setName("category").setDescription("Appeal category.").addChannelTypes(ChannelType.GuildCategory).setRequired(true))),
   new SlashCommandBuilder()
     .setName("config")
     .setDescription("Configure ISD.utils.")
