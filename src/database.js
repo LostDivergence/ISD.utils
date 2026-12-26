@@ -51,6 +51,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_appeals_user_created ON appeals(user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_appeals_channel_status ON appeals(channel_id, status);
+  CREATE TABLE IF NOT EXISTS appeal_decisions (
+    appeal_id INTEGER PRIMARY KEY, moderator_id TEXT NOT NULL, outcome TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
   CREATE TABLE IF NOT EXISTS records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id TEXT NOT NULL,
@@ -82,7 +86,14 @@ const suggestionColumns = new Set(db.prepare("PRAGMA table_info(suggestions)").a
 if (!suggestionColumns.has("promoted_at")) db.exec("ALTER TABLE suggestions ADD COLUMN promoted_at TEXT");
 if (!suggestionColumns.has("promoted_message_id")) db.exec("ALTER TABLE suggestions ADD COLUMN promoted_message_id TEXT");
 
+const recordColumns = new Set(db.prepare("PRAGMA table_info(records)").all().map(c => c.name));
+for (const [name, type] of Object.entries({ cancelled_at: "TEXT", cancelled_by: "TEXT", cancel_reason: "TEXT" })) {
+  if (!recordColumns.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
+}
+if (!columns.has("welcome_channel_id")) db.exec("ALTER TABLE guild_config ADD COLUMN welcome_channel_id TEXT");
+
 const configGetters = {
+  welcomeChannel: "welcome_channel_id",
   suggestionsChannel: "suggestions_channel_id",
   infractionRole: "infraction_role_id",
   promotionRole: "promotion_role_id",
@@ -118,7 +129,7 @@ const q = {
   addRecord: db.prepare(`INSERT INTO records (guild_id, target_user_id, issuer_user_id, record_type, category, reason)
     VALUES (?, ?, ?, ?, ?, ?)`),
   getRecords: db.prepare(`SELECT id, target_user_id, issuer_user_id, record_type, category, reason, created_at
-    FROM records WHERE guild_id = ? AND target_user_id = ?
+    FROM records WHERE guild_id = ? AND target_user_id = ? AND cancelled_at IS NULL
       AND datetime(created_at) >= datetime('now', '-14 days')
     ORDER BY datetime(created_at) DESC LIMIT 25`),
   cleanupRecords: db.prepare("DELETE FROM records WHERE datetime(created_at) < datetime('now', '-20 days')"),
@@ -138,6 +149,14 @@ function setConfig(key, guildId, value) {
 }
 
 module.exports = {
+  getWelcomeChannel: id => getConfig("welcomeChannel", id),
+  setWelcomeChannel: (g, c) => setConfig("welcomeChannel", g, c),
+  cancelRecord: (g, id, moderator, reason) => db.prepare("UPDATE records SET cancelled_at = CURRENT_TIMESTAMP, cancelled_by = ?, cancel_reason = ? WHERE guild_id = ? AND id = ? AND cancelled_at IS NULL").run(moderator, reason, g, id),
+  closeAppealWithDecision: db.transaction((id, status, moderator) => {
+    const result = q.closeAppeal.run(status, id);
+    if (result.changes) db.prepare("INSERT INTO appeal_decisions (appeal_id, moderator_id, outcome) VALUES (?, ?, ?)").run(id, moderator, status);
+    return result.changes;
+  }),
   getSuggestionsChannel: id => getConfig("suggestionsChannel", id),
   setSuggestionsChannel: (g, c) => setConfig("suggestionsChannel", g, c),
   getInfractionRole: id => getConfig("infractionRole", id),
