@@ -96,7 +96,7 @@ client.on(Events.MessageCreate, async message => {
     try {
       const user = await client.users.fetch(activeAppeal.user_id);
       await user.send({
-        embeds: [new EmbedBuilder().setAuthor({ name: "ISD Moderator reply" })
+        embeds: [new EmbedBuilder().setAuthor({ name: "Server Moderator reply" })
           .setDescription(body.slice(0, 4000)).setTimestamp()]
       });
     } catch (error) {
