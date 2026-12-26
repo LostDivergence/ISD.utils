@@ -15,7 +15,7 @@ const TOP_DOWNVOTE_THRESHOLD = 10;
 if (!process.env.DISCORD_TOKEN) throw new Error("DISCORD_TOKEN is missing from .env");
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages,
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.DirectMessages],
   partials: [Partials.Message, Partials.Channel, Partials.Reaction]
 });
@@ -141,6 +141,25 @@ client.on(Events.MessageReactionRemove, async (reaction, user) => {
   } catch (error) { console.error("Vote removal failed:", error); }
 });
 
+client.on(Events.GuildMemberAdd, async member => {
+  if (member.user.bot) return;
+  const channelId = db.getWelcomeChannel(member.guild.id);
+  if (!channelId) return;
+  try {
+    const channel = await member.guild.channels.fetch(channelId);
+    if (channel?.isTextBased() && channel.send) {
+      await channel.send({ content: `Welcome to Foundation Special Operations, <@${member.id}>!`, allowedMentions: { users: [member.id] } });
+    }
+  } catch (error) { console.error("Welcome message failed:", error); }
+});
+
+async function canChangeRoles(guild, member, roles) {
+  const me = await guild.members.fetchMe();
+  return me.permissions.has(PermissionFlagsBits.ManageRoles) &&
+    member.id !== guild.ownerId && member.roles.highest.comparePositionTo(me.roles.highest) < 0 &&
+    roles.every(role => role && role.id !== guild.id && !role.managed && role.comparePositionTo(me.roles.highest) < 0);
+}
+
 function memberHasRole(interaction, roleId) {
   const roles = interaction.member?.roles;
   if (!roleId) return false;
@@ -176,13 +195,75 @@ client.on(Events.InteractionCreate, async interaction => {
       } catch (error) {
         console.warn("Could not send appeal result DM to user " + appeal.user_id + ".");
       }
-      db.closeAppeal(appeal.id, outcome);
+      db.closeAppealWithDecision(appeal.id, outcome, interaction.user.id);
       await interaction.reply({ content: "Appeal #" + appeal.id + " " + outcome + ". This channel will now be deleted.", flags: MessageFlags.Ephemeral });
       await interaction.channel.delete("Appeal #" + appeal.id + " " + outcome).catch(error => console.error("Appeal channel deletion failed:", error));
       return;
     }
 
     if (!interaction.isChatInputCommand()) return;
+    if (interaction.commandName === "welcomesetup") {
+      if (!interaction.inGuild() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        await interaction.reply({ content: "Manage Server permission required.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const channel = interaction.options.getChannel("channel", true);
+      db.setWelcomeChannel(interaction.guildId, channel.id);
+      await interaction.reply({ content: `Welcome channel set to <#${channel.id}>.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    if (interaction.commandName === "recordcancel") {
+      const roleId = interaction.inGuild() ? db.getRecordRole(interaction.guildId) : null;
+      if (!roleId || !memberHasRole(interaction, roleId)) {
+        await interaction.reply({ content: "Record permission required.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const id = interaction.options.getInteger("id", true);
+      const reason = interaction.options.getString("reason", true);
+      const result = db.cancelRecord(interaction.guildId, id, interaction.user.id, reason);
+      await interaction.reply({ content: result.changes ? `Record #${id} cancelled. Roles were not changed.` : "Record not found or already cancelled.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    if (interaction.commandName === "demotion") {
+      const roleId = interaction.inGuild() ? db.getInfractionRole(interaction.guildId) : null;
+      if (!roleId || !memberHasRole(interaction, roleId)) {
+        await interaction.reply({ content: "Infraction permission required.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const channelId = db.getInfractionChannel(interaction.guildId);
+      const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;
+      if (!channel?.isTextBased() || !channel.send) {
+        await interaction.reply({ content: "Infraction channel unavailable.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const target = interaction.options.getUser("user", true);
+      const member = await interaction.guild.members.fetch(target.id).catch(() => null);
+      const remove = interaction.options.getRole("remove", true);
+      const grant = interaction.options.getRole("grant", true);
+      const reason = interaction.options.getString("reason", true);
+      if (!member || remove.id === grant.id || !member.roles.cache.has(remove.id) ||
+          !(await canChangeRoles(interaction.guild, member, [remove, grant]))) {
+        await interaction.reply({ content: "Cannot change these roles. Check role hierarchy and the current role.", flags: MessageFlags.Ephemeral });
+        return;
+      }
+      await member.roles.add(grant, `Demotion by ${interaction.user.id}`);
+      await member.roles.remove(remove, `Demotion by ${interaction.user.id}`);
+      db.addRecord({ guildId: interaction.guildId, targetId: target.id, issuerId: interaction.user.id,
+        recordType: "infraction", category: "Demoted", reason });
+      const embed = new EmbedBuilder().setTitle("Demotion Record").setColor(0xD97706)
+        .addFields({ name: "User", value: `<@${target.id}>` },
+          { name: "Issued by", value: `<@${interaction.user.id}>` },
+          { name: "Removed role", value: remove.name, inline: true },
+          { name: "New rank", value: grant.name, inline: true },
+          { name: "Reason", value: reason }).setTimestamp();
+      await channel.send({ embeds: [embed] });
+      await target.send({ embeds: [embed] }).catch(() => {});
+      await interaction.reply({ content: "Demotion recorded.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+
     if (interaction.commandName === "appealsetup") {
       if (!interaction.inGuild() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
         await interaction.reply({ content: "Run this command in the server with Manage Server permission.", flags: MessageFlags.Ephemeral });
@@ -336,6 +417,15 @@ client.on(Events.InteractionCreate, async interaction => {
       let category;
       if (isInfraction) {
         category = interaction.options.getString("type", true);
+        const remove = interaction.options.getRole("remove");
+        if (remove) {
+          const member = await interaction.guild.members.fetch(target.id).catch(() => null);
+          if (!member || !(await canChangeRoles(interaction.guild, member, [remove]))) {
+            await interaction.reply({ content: "Cannot remove this role. Check role hierarchy.", flags: MessageFlags.Ephemeral });
+            return;
+          }
+          await member.roles.remove(remove, `Infraction by ${interaction.user.id}`);
+        }
       } else {
         const promotionRole = interaction.options.getRole("role", true);
         const guild = interaction.guild;
