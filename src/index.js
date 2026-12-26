@@ -169,9 +169,9 @@ client.on(Events.InteractionCreate, async interaction => {
       try {
         const user = await client.users.fetch(appeal.user_id);
         if (outcome === "approved") {
-          await user.send("Your appeal for the server has been **approved**.\nPlease join back using this link.\ndiscord.gg/u39WRUGh4z");
+          await user.send("Your appeal for Foundation Special Operations has been **approved**.\nPlease join back using this link.\ndiscord.gg/u39WRUGh4z");
         } else {
-          await user.send("Your appeal for the server has been **denied**.");
+          await user.send("Your appeal for Foundation Special Operations has been **denied**.");
         }
       } catch (error) {
         console.warn("Could not send appeal result DM to user " + appeal.user_id + ".");
