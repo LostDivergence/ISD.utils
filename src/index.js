@@ -332,8 +332,31 @@ client.on(Events.InteractionCreate, async interaction => {
         return;
       }
       const target = interaction.options.getUser("user", true);
-      const category = interaction.options.getString(isInfraction ? "type" : "rank", true);
       const reason = interaction.options.getString("reason", true);
+      let category;
+      if (isInfraction) {
+        category = interaction.options.getString("type", true);
+      } else {
+        const promotionRole = interaction.options.getRole("role", true);
+        const guild = interaction.guild;
+        const member = await guild.members.fetch(target.id).catch(() => null);
+        const botMember = await guild.members.fetchMe();
+        if (!member || promotionRole.id === guild.id || promotionRole.managed ||
+            !botMember.permissions.has(PermissionFlagsBits.ManageRoles) ||
+            botMember.roles.highest.comparePositionTo(promotionRole) <= 0 ||
+            member.roles.highest.comparePositionTo(botMember.roles.highest) >= 0) {
+          await interaction.reply({ content: "Unable to grant this role. Check the bot's Manage Roles permission and role hierarchy.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+        try {
+          await member.roles.add(promotionRole, `Promotion issued by ${interaction.user.id}`);
+        } catch (error) {
+          console.error("Promotion role grant failed:", error);
+          await interaction.reply({ content: "Could not grant the promotion role. No record was created.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+        category = promotionRole.name;
+      }
       db.addRecord({
         guildId: interaction.guildId,
         targetId: target.id,
