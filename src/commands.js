@@ -72,6 +72,20 @@ module.exports = [
       .addSubcommand(s => s.setName("perms").setDescription("Set who can look up records.")
         .addRoleOption(o => roleOption(o, "role", "Authorized role.")))),
   new SlashCommandBuilder()
+    .setName("welcomesetup").setDescription("Configure welcome messages.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addChannelOption(o => channelOption(o, "channel", "Welcome channel.")),
+  new SlashCommandBuilder()
+    .setName("recordcancel").setDescription("Cancel an incorrect record without undoing roles.")
+    .addIntegerOption(o => o.setName("id").setDescription("Record ID.").setRequired(true).setMinValue(1))
+    .addStringOption(o => o.setName("reason").setDescription("Cancellation reason.").setRequired(true).setMaxLength(1000)),
+  new SlashCommandBuilder()
+    .setName("demotion").setDescription("Remove a role and grant a lower rank.")
+    .addUserOption(o => o.setName("user").setDescription("Member receiving the demotion.").setRequired(true))
+    .addRoleOption(o => roleOption(o, "remove", "Current rank to remove."))
+    .addRoleOption(o => roleOption(o, "grant", "Lower rank to grant."))
+    .addStringOption(o => o.setName("reason").setDescription("Reason for demotion.").setRequired(true).setMaxLength(1000)),
+  new SlashCommandBuilder()
     .setName("infraction")
     .setDescription("Issue an infraction record.")
     .addUserOption(o => o.setName("user").setDescription("Member receiving the infraction.").setRequired(true))
@@ -84,7 +98,8 @@ module.exports = [
         { name: "Terminated", value: "Terminated" },
         { name: "Blacklisted", value: "Blacklisted" }
       ))
-    .addStringOption(o => o.setName("reason").setDescription("Reason for the infraction.").setRequired(true).setMaxLength(1000)),
+    .addStringOption(o => o.setName("reason").setDescription("Reason for the infraction.").setRequired(true).setMaxLength(1000))
+    .addRoleOption(o => o.setName("remove").setDescription("Optional role to remove from the member.")),
   new SlashCommandBuilder()
     .setName("promotion")
     .setDescription("Issue a promotion record.")
