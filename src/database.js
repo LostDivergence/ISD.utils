@@ -107,7 +107,7 @@ const q = {
   updateSuggestion: db.prepare("UPDATE suggestions SET content = ? WHERE message_id = ?"),
   removeSuggestion: db.prepare("DELETE FROM suggestions WHERE message_id = ?"),
   markPromoted: db.prepare("UPDATE suggestions SET promoted_at = CURRENT_TIMESTAMP, promoted_message_id = ? WHERE message_id = ? AND promoted_at IS NULL"),
-  getSuggestion: db.prepare(`SELECT s.message_id, s.guild_id, s.channel_id, s.author_id, s.content,
+  getSuggestion: db.prepare(`SELECT s.message_id, s.guild_id, s.channel_id, s.author_id, s.content, s.promoted_at, s.promoted_message_id,
     COALESCE(SUM(CASE WHEN v.vote = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
     COALESCE(SUM(CASE WHEN v.vote = -1 THEN 1 ELSE 0 END), 0) AS downvotes
     FROM suggestions s LEFT JOIN suggestion_votes v ON v.message_id = s.message_id
