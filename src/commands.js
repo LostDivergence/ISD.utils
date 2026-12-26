@@ -89,7 +89,7 @@ module.exports = [
     .setName("promotion")
     .setDescription("Issue a promotion record.")
     .addUserOption(o => o.setName("user").setDescription("Member receiving the promotion.").setRequired(true))
-    .addStringOption(o => o.setName("rank").setDescription("New rank or position.").setRequired(true).setMaxLength(100))
+    .addRoleOption(o => roleOption(o, "role", "Role to grant for the promotion."))
     .addStringOption(o => o.setName("reason").setDescription("Reason for the promotion.").setRequired(true).setMaxLength(1000)),
   new SlashCommandBuilder()
     .setName("record")
