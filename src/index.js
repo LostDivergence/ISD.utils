@@ -1,7 +1,7 @@
 require("dotenv").config();
 const {
   Client, Events, GatewayIntentBits, EmbedBuilder, MessageFlags, PermissionFlagsBits,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,\n  ActionRowBuilder, ButtonBuilder, ButtonStyle
+  ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require("discord.js");
 const db = require("./database");
 
@@ -40,7 +40,7 @@ function buildDeploymentButtons(id, status) {
 }
 
 function parseKoreaTime(input) {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2})$/.exec(input);
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(input);
   if (!match) return null;
   const [, y, mo, d, h, mi] = match.map(Number);
   const utc = Date.UTC(y, mo - 1, d, h - 9, mi);
