@@ -92,6 +92,26 @@ for (const [name, type] of Object.entries({ cancelled_at: "TEXT", cancelled_by: 
 }
 if (!columns.has("welcome_channel_id")) db.exec("ALTER TABLE guild_config ADD COLUMN welcome_channel_id TEXT");
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS deployments (
+    id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    server TEXT NOT NULL,
+    creator_id TEXT NOT NULL,
+    planned_start INTEGER NOT NULL,
+    required_role_id TEXT,
+    status TEXT NOT NULL DEFAULT 'Active',
+    participant_ids TEXT NOT NULL DEFAULT '[]',
+    thread_id TEXT,
+    announcement_channel_id TEXT,
+    announcement_message_id TEXT,
+    ended_at INTEGER,
+    ended_by TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_deployments_guild_status ON deployments(guild_id, status);
+`);
+
 const configGetters = {
   welcomeChannel: "welcome_channel_id",
   suggestionsChannel: "suggestions_channel_id",
