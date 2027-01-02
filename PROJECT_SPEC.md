@@ -6,7 +6,7 @@ This document records the agreed direction for ISD.utils. It is a specification,
 
 - Discord utility and personnel-management bot for Foundation Special Operations.
 - Keep the bot focused on useful management functions.
-- Remove the Appeal, Welcome, and Suggestions systems from the intended feature set.
+- Remove the Appeal, Welcome, Suggestions, and AFK systems from the intended feature set.
 - Keep `src/deploy-commands.js`; it must register only the commands that remain enabled.
 - Keep SQLite persistence in `data/isd.sqlite`.
 
@@ -87,13 +87,8 @@ Store enough information to audit the deployment:
 - thread and announcement message IDs
 - member who ended the deployment
 
-## AFK
-- AFK members should be identifiable with an `[AFK]` prefix in the relevant user display/name output.
-- Exact command and return behavior still needs to be specified before implementation.
-
 ## Implementation notes / decisions still needed
 - Discord slash commands do not provide a native date-time picker. The `/deploy time` option needs a defined text format (recommended ISO 8601) or a Unix timestamp input.
 - Confirm whether deployment end statuses should be `Completed`, `Cancelled`, or a single `Ended` status.
 - Define the exact source/format for Previous Rank in promotion embeds if it cannot be inferred from role changes.
 - Define whether `/depsetup permission` supports one role or multiple roles.
-- Define AFK command behavior and expiry/clear rules.
