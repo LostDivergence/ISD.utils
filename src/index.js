@@ -1,6 +1,6 @@
 require("dotenv").config();
 const {
-  Client, Events, GatewayIntentBits, EmbedBuilder, MessageFlags, PermissionFlagsBits
+  Client, Events, GatewayIntentBits, EmbedBuilder, MessageFlags, PermissionFlagsBits,\n  ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require("discord.js");
 const db = require("./database");
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } = require("discord.js");
@@ -166,6 +166,36 @@ client.on(Events.InteractionCreate, async interaction => {
       db.setDeploymentMessage(id, thread.id, message.id);
       await interaction.reply({ content: `Deployment created: ${message.url}\\nThread: <#${thread.id}>`, flags: MessageFlags.Ephemeral });
       return;
+    }
+
+    if (interaction.commandName === "depsetup") {
+      const sub = interaction.options.getSubcommand();
+      if (sub === "channel") { const x = interaction.options.getChannel("channel", true); db.setDeploymentChannel(interaction.guildId, x.id); return interaction.reply({ content: `Deployment channel set to ${x}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "permission") { const x = interaction.options.getRole("role", true); db.setDeploymentPermissionRole(interaction.guildId, x.id); return interaction.reply({ content: `Deployment permission role set to ${x}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "ping") { const x = interaction.options.getRole("role", true); db.setDeploymentPingRole(interaction.guildId, x.id); return interaction.reply({ content: `Deployment ping role set to ${x}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "view") {
+        const ch = db.getDeploymentChannel(interaction.guildId), perm = db.getDeploymentPermissionRole(interaction.guildId), ping = db.getDeploymentPingRole(interaction.guildId);
+        return interaction.reply({ content: `**Deployment Configuration**\nChannel: ${ch ? `<#${ch}>` : "Not set"}\nPermission: ${perm ? `<@&${perm}>` : "Not set"}\nPing: ${ping ? `<@&${ping}>` : "Not set"}`, flags: MessageFlags.Ephemeral });
+      }
+      if (sub === "reset") { db.resetDeploymentConfig(interaction.guildId); return interaction.reply({ content: "Deployment settings reset.", flags: MessageFlags.Ephemeral }); }
+    }
+    if (interaction.commandName === "deploy") {
+      const permissionRole = db.getDeploymentPermissionRole(interaction.guildId);
+      if (!memberHasRole(interaction, permissionRole)) return interaction.reply({ content: "You do not have the configured deployment permission role.", flags: MessageFlags.Ephemeral });
+      const channelId = db.getDeploymentChannel(interaction.guildId);
+      const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;
+      if (!channel?.isTextBased() || !channel.threads) return interaction.reply({ content: "Set a deployment channel first with /depsetup channel.", flags: MessageFlags.Ephemeral });
+      const plannedStart = parseKoreaTime(interaction.options.getString("time", true));
+      if (!plannedStart || plannedStart <= Math.floor(Date.now() / 1000)) return interaction.reply({ content: "Enter a valid future time as YYYY-MM-DD HH:mm (Korea time).", flags: MessageFlags.Ephemeral });
+      const operation = interaction.options.getString("operation", true), server = interaction.options.getString("server", true);
+      const role = interaction.options.getRole("role");
+      const id = require("node:crypto").randomUUID().slice(0, 8);
+      db.createDeployment({ id, guildId: interaction.guildId, operation, server, creatorId: interaction.user.id, plannedStart, requiredRoleId: role?.id ?? null, channelId });
+      const dep = db.getDeployment(id), pingRole = db.getDeploymentPingRole(interaction.guildId);
+      const message = await channel.send({ content: pingRole ? `<@&${pingRole}>` : undefined, embeds: [buildDeploymentEmbed(dep)], components: buildDeploymentButtons(id, "Active"), allowedMentions: { roles: pingRole ? [pingRole] : [] } });
+      const thread = await message.startThread({ name: `Deployment · ${operation}`, autoArchiveDuration: 1440 });
+      db.setDeploymentMessage(id, thread.id, message.id);
+      return interaction.reply({ content: `Deployment created: ${message.url}\nThread: <#${thread.id}>`, flags: MessageFlags.Ephemeral });
     }
 
     if (interaction.commandName === "ping") {
