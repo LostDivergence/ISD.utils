@@ -1,9 +1,9 @@
 require("dotenv").config();
 const {
-  Client, Events, GatewayIntentBits, EmbedBuilder, MessageFlags, PermissionFlagsBits,\n  ActionRowBuilder, ButtonBuilder, ButtonStyle
+  Client, Events, GatewayIntentBits, EmbedBuilder, MessageFlags, PermissionFlagsBits,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,\n  ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require("discord.js");
 const db = require("./database");
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } = require("discord.js");
 
 function buildDeploymentEmbed(deployment) {
   const participants = JSON.parse(deployment.participant_ids || "[]");
@@ -95,6 +95,52 @@ function makeRecordEmbed({ isInfraction, targetId, issuerId, category, reason, p
 }
 
 client.on(Events.InteractionCreate, async interaction => {
+  if (interaction.isButton() && interaction.customId.startsWith("deployment:")) {
+    try {
+      const [, action, id] = interaction.customId.split(":");
+      const dep = db.getDeployment(id);
+      if (!dep || dep.guild_id !== interaction.guildId) return interaction.reply({ content: "Deployment not found.", flags: MessageFlags.Ephemeral });
+      const participants = JSON.parse(dep.participant_ids || "[]");
+      if (action === "join" || action === "leave") {
+        if (dep.status !== "Active") return interaction.reply({ content: "This deployment has ended.", flags: MessageFlags.Ephemeral });
+        if (action === "join" && dep.required_role_id && !memberHasRole(interaction, dep.required_role_id))
+          return interaction.reply({ content: "You do not have the required role to join.", flags: MessageFlags.Ephemeral });
+        const next = action === "join" ? [...new Set([...participants, interaction.user.id])] : participants.filter(x => x !== interaction.user.id);
+        db.updateDeploymentParticipants(id, next);
+        const fresh = db.getDeployment(id);
+        const channel = await interaction.guild.channels.fetch(fresh.announcement_channel_id).catch(() => null);
+        const message = channel ? await channel.messages.fetch(fresh.announcement_message_id).catch(() => null) : null;
+        if (message) await message.edit({ embeds: [buildDeploymentEmbed(fresh)], components: buildDeploymentButtons(id, fresh.status) });
+        return interaction.reply({ content: action === "join" ? "You joined the deployment." : "You left the deployment.", flags: MessageFlags.Ephemeral });
+      }
+      if (action === "participants") return interaction.reply({ content: participants.length ? participants.map(x => `<@${x}>`).join("\n") : "No participants yet.", allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
+      const roleId = db.getDeploymentPermissionRole(interaction.guildId);
+      if (!memberHasRole(interaction, roleId)) return interaction.reply({ content: "You do not have permission to end deployments.", flags: MessageFlags.Ephemeral });
+      if (action === "end") {
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId(`deployment:confirm:${id}`).setLabel("Confirm End").setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`deployment:cancel:${id}`).setLabel("Cancel").setStyle(ButtonStyle.Secondary)
+        );
+        return interaction.reply({ content: "Are you sure you want to end this deployment?", components: [row], flags: MessageFlags.Ephemeral });
+      }
+      if (action === "cancel") return interaction.update({ content: "Deployment end cancelled.", components: [] });
+      if (action === "confirm") {
+        const result = db.endDeployment(id, interaction.user.id, Math.floor(Date.now() / 1000));
+        if (!result.changes) return interaction.update({ content: "This deployment has already ended.", components: [] });
+        const ended = db.getDeployment(id);
+        const thread = ended.thread_id ? await interaction.guild.channels.fetch(ended.thread_id).catch(() => null) : null;
+        if (thread?.isThread()) await thread.setLocked(true).then(() => thread.setArchived(true)).catch(console.error);
+        const channel = await interaction.guild.channels.fetch(ended.announcement_channel_id).catch(() => null);
+        const message = channel ? await channel.messages.fetch(ended.announcement_message_id).catch(() => null) : null;
+        if (message) await message.edit({ embeds: [buildDeploymentEmbed(ended)], components: [] });
+        return interaction.update({ content: "Deployment ended and its thread was locked.", components: [] });
+      }
+    } catch (error) {
+      console.error("Deployment button error:", error);
+      if (!interaction.replied && !interaction.deferred) await interaction.reply({ content: "Deployment action failed.", flags: MessageFlags.Ephemeral });
+    }
+    return;
+  }
   if (!interaction.isChatInputCommand()) return;
 
   try {
@@ -173,6 +219,36 @@ client.on(Events.InteractionCreate, async interaction => {
       if (sub === "channel") { const x = interaction.options.getChannel("channel", true); db.setDeploymentChannel(interaction.guildId, x.id); return interaction.reply({ content: `Deployment channel set to ${x}.`, flags: MessageFlags.Ephemeral }); }
       if (sub === "permission") { const x = interaction.options.getRole("role", true); db.setDeploymentPermissionRole(interaction.guildId, x.id); return interaction.reply({ content: `Deployment permission role set to ${x}.`, flags: MessageFlags.Ephemeral }); }
       if (sub === "ping") { const x = interaction.options.getRole("role", true); db.setDeploymentPingRole(interaction.guildId, x.id); return interaction.reply({ content: `Deployment ping role set to ${x}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "view") {
+        const ch = db.getDeploymentChannel(interaction.guildId), perm = db.getDeploymentPermissionRole(interaction.guildId), ping = db.getDeploymentPingRole(interaction.guildId);
+        return interaction.reply({ content: `**Deployment Configuration**\nChannel: ${ch ? `<#${ch}>` : "Not set"}\nPermission: ${perm ? `<@&${perm}>` : "Not set"}\nPing: ${ping ? `<@&${ping}>` : "Not set"}`, flags: MessageFlags.Ephemeral });
+      }
+      if (sub === "reset") { db.resetDeploymentConfig(interaction.guildId); return interaction.reply({ content: "Deployment settings reset.", flags: MessageFlags.Ephemeral }); }
+    }
+    if (interaction.commandName === "deploy") {
+      const permissionRole = db.getDeploymentPermissionRole(interaction.guildId);
+      if (!memberHasRole(interaction, permissionRole)) return interaction.reply({ content: "You do not have the configured deployment permission role.", flags: MessageFlags.Ephemeral });
+      const channelId = db.getDeploymentChannel(interaction.guildId);
+      const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;
+      if (!channel?.isTextBased() || !channel.threads) return interaction.reply({ content: "Set a deployment channel first with /depsetup channel.", flags: MessageFlags.Ephemeral });
+      const plannedStart = parseKoreaTime(interaction.options.getString("time", true));
+      if (!plannedStart || plannedStart <= Math.floor(Date.now() / 1000)) return interaction.reply({ content: "Enter a valid future time as YYYY-MM-DD HH:mm (Korea time).", flags: MessageFlags.Ephemeral });
+      const operation = interaction.options.getString("operation", true), server = interaction.options.getString("server", true);
+      const role = interaction.options.getRole("role");
+      const id = require("node:crypto").randomUUID().slice(0, 8);
+      db.createDeployment({ id, guildId: interaction.guildId, operation, server, creatorId: interaction.user.id, plannedStart, requiredRoleId: role?.id ?? null, channelId });
+      const dep = db.getDeployment(id), pingRole = db.getDeploymentPingRole(interaction.guildId);
+      const message = await channel.send({ content: pingRole ? `<@&${pingRole}>` : undefined, embeds: [buildDeploymentEmbed(dep)], components: buildDeploymentButtons(id, "Active"), allowedMentions: { roles: pingRole ? [pingRole] : [] } });
+      const thread = await message.startThread({ name: `Deployment · ${operation}`, autoArchiveDuration: 1440 });
+      db.setDeploymentMessage(id, thread.id, message.id);
+      return interaction.reply({ content: `Deployment created: ${message.url}\nThread: <#${thread.id}>`, flags: MessageFlags.Ephemeral });
+    }
+
+    if (interaction.commandName === "depsetup") {
+      const sub = interaction.options.getSubcommand();
+      if (sub === "channel") { const role = interaction.options.getChannel("channel", true); db.setDeploymentChannel(interaction.guildId, role.id); return interaction.reply({ content: `Deployment channel set to ${role}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "permission") { const role = interaction.options.getRole("role", true); db.setDeploymentPermissionRole(interaction.guildId, role.id); return interaction.reply({ content: `Deployment permission role set to ${role}.`, flags: MessageFlags.Ephemeral }); }
+      if (sub === "ping") { const role = interaction.options.getRole("role", true); db.setDeploymentPingRole(interaction.guildId, role.id); return interaction.reply({ content: `Deployment ping role set to ${role}.`, flags: MessageFlags.Ephemeral }); }
       if (sub === "view") {
         const ch = db.getDeploymentChannel(interaction.guildId), perm = db.getDeploymentPermissionRole(interaction.guildId), ping = db.getDeploymentPingRole(interaction.guildId);
         return interaction.reply({ content: `**Deployment Configuration**\nChannel: ${ch ? `<#${ch}>` : "Not set"}\nPermission: ${perm ? `<@&${perm}>` : "Not set"}\nPing: ${ping ? `<@&${ping}>` : "Not set"}`, flags: MessageFlags.Ephemeral });
