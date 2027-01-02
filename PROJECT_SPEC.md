@@ -46,7 +46,7 @@ Create a deployment directly; no `create` subcommand.
 Required options:
 - `operation`: operation name.
 - `server`: free-text server name entered by the command user.
-- `time`: planned start date/time.
+- `time`: planned start date/time, entered as `YYYY-MM-DD HH:mm` and interpreted as Korea Standard Time (Asia/Seoul).
 
 Optional option:
 - `role`: Discord role required to join. If omitted, anyone in the server may join.
@@ -57,6 +57,11 @@ Behavior:
 - Mention the configured default ping role when creating the deployment.
 - Show the command invoker as **Started by**.
 - Show server, operation, start time, optional required role, status, and participant count.
+- Display the planned start time using both Discord timestamps:
+  - `Start Time: <t:UNIX_SECONDS:F>`
+  - `Countdown: <t:UNIX_SECONDS:R>` (Discord automatically renders relative text such as `In 2 hours`, then updates as time passes).
+- Use the same Unix timestamp for both timestamp mentions and store the numeric Unix timestamp in SQLite.
+- Discord renders timestamps in each viewer's local timezone.
 - Include **Join**, **Leave**, **Participants**, and **End Deployment** buttons.
 - Join must enforce the optional required role when one is configured.
 - Keep the participant list and deployment state in SQLite.
@@ -88,7 +93,7 @@ Store enough information to audit the deployment:
 - member who ended the deployment
 
 ## Implementation notes / decisions still needed
-- Discord slash commands do not provide a native date-time picker. The `/deploy time` option needs a defined text format (recommended ISO 8601) or a Unix timestamp input.
+- Discord slash commands do not provide a native date-time picker. The `/deploy time` option accepts text in `YYYY-MM-DD HH:mm` format and interprets it as Korea Standard Time.
 - Confirm whether deployment end statuses should be `Completed`, `Cancelled`, or a single `Ended` status.
 - Define the exact source/format for Previous Rank in promotion embeds if it cannot be inferred from role changes.
 - Define whether `/depsetup permission` supports one role or multiple roles.
