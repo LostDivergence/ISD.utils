@@ -11,6 +11,28 @@ const channelOption = (option, name, description) =>
 
 module.exports = [
   new SlashCommandBuilder()
+    .setName("deploy")
+    .setDescription("Create a deployment announcement.")
+    .addStringOption(o => o.setName("operation").setDescription("Operation name.").setRequired(true).setMaxLength(100))
+    .addStringOption(o => o.setName("server").setDescription("Server name.").setRequired(true).setMaxLength(100))
+    .addStringOption(o => o.setName("time").setDescription("YYYY-MM-DD HH:mm (Korea time).").setRequired(true).setMaxLength(16))
+    .addRoleOption(o => o.setName("role").setDescription("Optional role required to join.")),
+
+  new SlashCommandBuilder()
+    .setName("depsetup")
+    .setDescription("Configure deployment announcements.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand(s => s.setName("channel").setDescription("Set deployment announcement channel.")
+      .addChannelOption(o => channelOption(o, "channel", "Deployment channel.")))
+    .addSubcommand(s => s.setName("permission").setDescription("Set authorized deployment role.")
+      .addRoleOption(o => roleOption(o, "role", "Authorized role.")))
+    .addSubcommand(s => s.setName("ping").setDescription("Set default ping role.")
+      .addRoleOption(o => roleOption(o, "role", "Ping role.")))
+    .addSubcommand(s => s.setName("view").setDescription("View deployment configuration."))
+    .addSubcommand(s => s.setName("reset").setDescription("Reset deployment configuration.")),
+
+
+  new SlashCommandBuilder()
     .setName("ping")
     .setDescription("Check bot connectivity."),
 
