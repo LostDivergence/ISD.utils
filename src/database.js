@@ -76,7 +76,10 @@ const migrations = {
   top_suggestions_channel_id: "TEXT",
   top_suggestions_enabled: "INTEGER NOT NULL DEFAULT 0",
   appeal_role_id: "TEXT",
-  appeal_category_id: "TEXT"
+  appeal_category_id: "TEXT",
+  deployment_channel_id: "TEXT",
+  deployment_permission_role_id: "TEXT",
+  deployment_ping_role_id: "TEXT"
 };
 const columns = new Set(db.prepare("PRAGMA table_info(guild_config)").all().map(c => c.name));
 for (const [name, type] of Object.entries(migrations)) {
@@ -123,7 +126,10 @@ const configGetters = {
   topSuggestionsChannel: "top_suggestions_channel_id",
   topSuggestionsEnabled: "top_suggestions_enabled",
   appealRole: "appeal_role_id",
-  appealCategory: "appeal_category_id"
+  appealCategory: "appeal_category_id",
+  deploymentChannel: "deployment_channel_id",
+  deploymentPermissionRole: "deployment_permission_role_id",
+  deploymentPingRole: "deployment_ping_role_id"
 };
 const statements = {};
 for (const [key, column] of Object.entries(configGetters)) {
@@ -212,5 +218,17 @@ module.exports = {
   addRecord: record => q.addRecord.run(record.guildId, record.targetId, record.issuerId,
     record.recordType, record.category, record.reason),
   getRecords: (guild, target) => q.getRecords.all(guild, target),
-  cleanupRecords: () => q.cleanupRecords.run()
+  cleanupRecords: () => q.cleanupRecords.run(),
+  getDeploymentChannel: id => getConfig("deploymentChannel", id),
+  setDeploymentChannel: (g, c) => setConfig("deploymentChannel", g, c),
+  getDeploymentPermissionRole: id => getConfig("deploymentPermissionRole", id),
+  setDeploymentPermissionRole: (g, r) => setConfig("deploymentPermissionRole", g, r),
+  getDeploymentPingRole: id => getConfig("deploymentPingRole", id),
+  setDeploymentPingRole: (g, r) => setConfig("deploymentPingRole", g, r),
+  resetDeploymentConfig: g => db.prepare("UPDATE guild_config SET deployment_channel_id = NULL, deployment_permission_role_id = NULL, deployment_ping_role_id = NULL WHERE guild_id = ?").run(g),
+  createDeployment: d => db.prepare("INSERT INTO deployments (id, guild_id, operation, server, creator_id, planned_start, required_role_id, announcement_channel_id) VALUES (@id, @guildId, @operation, @server, @creatorId, @plannedStart, @requiredRoleId, @channelId)").run(d),
+  getDeployment: id => db.prepare("SELECT * FROM deployments WHERE id = ?").get(id),
+  setDeploymentMessage: (id, threadId, messageId) => db.prepare("UPDATE deployments SET thread_id = ?, announcement_message_id = ? WHERE id = ?").run(threadId, messageId, id),
+  updateDeploymentParticipants: (id, ids) => db.prepare("UPDATE deployments SET participant_ids = ? WHERE id = ? AND status = 'Active'").run(JSON.stringify(ids), id),
+  endDeployment: (id, endedBy, endedAt) => db.prepare("UPDATE deployments SET status = 'Ended', ended_by = ?, ended_at = ? WHERE id = ? AND status = 'Active'").run(endedBy, endedAt, id)
 };
