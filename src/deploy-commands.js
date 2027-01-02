@@ -8,12 +8,10 @@ if (!DISCORD_TOKEN || !CLIENT_ID || !GUILD_ID) {
 }
 
 const rest = new REST({ version: "10" }).setToken(DISCORD_TOKEN);
-const guildCommands = commands.filter(command => command.name !== "appeal");
-const globalCommands = commands.filter(command => command.name === "appeal");
 
-Promise.all([
-  rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: guildCommands }),
-  rest.put(Routes.applicationCommands(CLIENT_ID), { body: globalCommands })
-])
-  .then(() => console.log("Registered " + guildCommands.length + " guild commands and " + globalCommands.length + " global DM command(s)."))
-  .catch(error => { console.error(error); process.exitCode = 1; });
+rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands })
+  .then(() => console.log(`Registered ${commands.length} guild command(s).`))
+  .catch(error => {
+    console.error("Command deployment failed:", error);
+    process.exitCode = 1;
+  });
